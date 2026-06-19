@@ -1,0 +1,994 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Talk2PDF</title>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/4.0.379/pdf.min.mjs" type="module"></script>
+  <style>
+    /* ── Reset & Variables ─────────────────────────────────────────────────── */
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+    :root {
+      --bg:          #0f1117;
+      --surface:     #1a1d27;
+      --surface2:    #22263a;
+      --border:      #2e3250;
+      --accent:      #6366f1;
+      --accent-h:    #818cf8;
+      --green:       #22c55e;
+      --red:         #ef4444;
+      --yellow:      #fbbf24;
+      --text:        #e2e8f0;
+      --text-muted:  #94a3b8;
+      --radius:      10px;
+      --shadow:      0 4px 24px rgba(0,0,0,0.4);
+    }
+
+    body {
+      font-family: 'Inter', 'Segoe UI', system-ui, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      height: 100vh;
+      overflow: hidden;
+      display: flex;
+      flex-direction: column;
+    }
+
+    /* ── Top Bar ─────────────────────────────────────────────────────────────── */
+    header {
+      display: flex;
+      align-items: center;
+      gap: 14px;
+      padding: 0 20px;
+      height: 56px;
+      background: var(--surface);
+      border-bottom: 1px solid var(--border);
+      flex-shrink: 0;
+      z-index: 100;
+    }
+    .logo { display:flex; align-items:center; gap:10px; font-weight:700; font-size:1.1rem; }
+    .logo svg { color: var(--accent); }
+    .pdf-selector {
+      flex: 1;
+      max-width: 360px;
+      background: var(--surface2);
+      border: 1px solid var(--border);
+      color: var(--text);
+      padding: 6px 12px;
+      border-radius: var(--radius);
+      font-size: 0.875rem;
+    }
+    .btn {
+      display: inline-flex; align-items: center; gap: 6px;
+      padding: 7px 14px; border-radius: var(--radius);
+      font-size: 0.85rem; font-weight: 600; cursor: pointer;
+      border: none; transition: all 0.15s;
+    }
+    .btn-primary { background: var(--accent); color: #fff; }
+    .btn-primary:hover { background: var(--accent-h); }
+    .btn-ghost { background: transparent; border: 1px solid var(--border); color: var(--text-muted); }
+    .btn-ghost:hover { border-color: var(--accent); color: var(--accent); }
+    .btn-danger { background: transparent; border: 1px solid var(--red); color: var(--red); }
+    .btn-danger:hover { background: var(--red); color: #fff; }
+    .status-dot {
+      width: 8px; height: 8px; border-radius: 50%;
+      background: var(--text-muted); flex-shrink: 0;
+    }
+    .status-dot.ready { background: var(--green); }
+    .status-dot.processing { background: var(--yellow); animation: pulse 1s infinite; }
+    .status-dot.error { background: var(--red); }
+    @keyframes pulse { 0%,100%{opacity:1} 50%{opacity:0.4} }
+
+    /* ── Main Layout ─────────────────────────────────────────────────────────── */
+    main {
+      display: grid;
+      grid-template-columns: 1fr 380px 320px;
+      flex: 1;
+      overflow: hidden;
+    }
+
+    /* ── PDF Viewer ──────────────────────────────────────────────────────────── */
+    #pdf-panel {
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+      border-right: 1px solid var(--border);
+    }
+    #pdf-toolbar {
+      display: flex; align-items: center; gap: 10px;
+      padding: 8px 14px;
+      background: var(--surface);
+      border-bottom: 1px solid var(--border);
+      flex-shrink: 0;
+    }
+    #pdf-toolbar input[type=number] {
+      width: 56px; text-align: center;
+      background: var(--surface2);
+      border: 1px solid var(--border);
+      color: var(--text);
+      padding: 4px 6px; border-radius: 6px; font-size: 0.8rem;
+    }
+    #pdf-page-count { font-size: 0.8rem; color: var(--text-muted); }
+    #pdf-canvas-wrap {
+      flex: 1;
+      overflow-y: auto;
+      display: flex;
+      justify-content: center;
+      padding: 20px;
+      background: #111;
+    }
+    #pdf-canvas {
+      max-width: 100%;
+      box-shadow: var(--shadow);
+    }
+    #drop-zone {
+      flex: 1;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 16px;
+      cursor: pointer;
+      border: 2px dashed var(--border);
+      margin: 24px;
+      border-radius: 16px;
+      transition: border-color 0.2s;
+    }
+    #drop-zone:hover, #drop-zone.dragover { border-color: var(--accent); }
+    #drop-zone svg { color: var(--accent); opacity: 0.6; }
+    #drop-zone h3 { font-size: 1rem; color: var(--text-muted); }
+    #drop-zone p { font-size: 0.8rem; color: var(--text-muted); opacity: 0.7; }
+    #file-input { display: none; }
+
+    /* ── Chat Panel ──────────────────────────────────────────────────────────── */
+    #chat-panel {
+      display: flex;
+      flex-direction: column;
+      border-right: 1px solid var(--border);
+      overflow: hidden;
+    }
+    .panel-header {
+      padding: 12px 16px;
+      font-weight: 700;
+      font-size: 0.85rem;
+      border-bottom: 1px solid var(--border);
+      background: var(--surface);
+      flex-shrink: 0;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+    #chat-messages {
+      flex: 1;
+      overflow-y: auto;
+      padding: 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+    }
+    .msg {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+      max-width: 96%;
+    }
+    .msg.user { align-self: flex-end; align-items: flex-end; }
+    .msg.assistant { align-self: flex-start; align-items: flex-start; }
+    .msg-bubble {
+      padding: 10px 14px;
+      border-radius: 12px;
+      font-size: 0.875rem;
+      line-height: 1.55;
+      white-space: pre-wrap;
+    }
+    .msg.user .msg-bubble {
+      background: var(--accent);
+      color: #fff;
+      border-bottom-right-radius: 4px;
+    }
+    .msg.assistant .msg-bubble {
+      background: var(--surface2);
+      color: var(--text);
+      border-bottom-left-radius: 4px;
+    }
+    .msg-sources {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 4px;
+      margin-top: 4px;
+    }
+    .source-chip {
+      font-size: 0.7rem;
+      padding: 2px 8px;
+      border-radius: 99px;
+      background: var(--surface2);
+      border: 1px solid var(--border);
+      color: var(--text-muted);
+      cursor: pointer;
+      transition: all 0.15s;
+    }
+    .source-chip:hover { border-color: var(--accent); color: var(--accent); }
+    #chat-input-row {
+      padding: 12px 14px;
+      background: var(--surface);
+      border-top: 1px solid var(--border);
+      display: flex;
+      gap: 8px;
+      flex-shrink: 0;
+    }
+    #chat-input {
+      flex: 1;
+      background: var(--surface2);
+      border: 1px solid var(--border);
+      color: var(--text);
+      padding: 9px 13px;
+      border-radius: var(--radius);
+      font-size: 0.875rem;
+      resize: none;
+      max-height: 120px;
+      transition: border-color 0.2s;
+    }
+    #chat-input:focus { outline: none; border-color: var(--accent); }
+    #chat-send { padding: 9px 16px; }
+    .typing-indicator {
+      display: flex;
+      gap: 4px;
+      padding: 10px 14px;
+      background: var(--surface2);
+      border-radius: 12px;
+      width: fit-content;
+    }
+    .typing-indicator span {
+      width: 7px; height: 7px; border-radius: 50%;
+      background: var(--text-muted);
+      animation: bounce 1.2s infinite;
+    }
+    .typing-indicator span:nth-child(2) { animation-delay: 0.2s; }
+    .typing-indicator span:nth-child(3) { animation-delay: 0.4s; }
+    @keyframes bounce {
+      0%,80%,100%{transform:translateY(0)} 40%{transform:translateY(-7px)}
+    }
+    .empty-chat {
+      flex: 1;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 12px;
+      color: var(--text-muted);
+      text-align: center;
+      padding: 24px;
+    }
+    .empty-chat svg { opacity: 0.3; }
+    .suggestion-chips { display: flex; flex-direction: column; gap: 6px; margin-top: 8px; width: 100%; }
+    .suggestion-chip {
+      background: var(--surface2);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 8px 12px;
+      font-size: 0.8rem;
+      color: var(--text-muted);
+      cursor: pointer;
+      text-align: left;
+      transition: all 0.15s;
+    }
+    .suggestion-chip:hover { border-color: var(--accent); color: var(--text); }
+
+    /* ── Notes Panel ─────────────────────────────────────────────────────────── */
+    #notes-panel {
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+    }
+    #notes-list {
+      flex: 1;
+      overflow-y: auto;
+      padding: 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+    .note-card {
+      background: var(--surface2);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 10px 12px;
+      position: relative;
+    }
+    .note-card:hover .note-actions { opacity: 1; }
+    .note-page-badge {
+      display: inline-block;
+      font-size: 0.68rem;
+      padding: 1px 7px;
+      border-radius: 99px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      color: var(--text-muted);
+      margin-bottom: 6px;
+      cursor: pointer;
+    }
+    .note-page-badge:hover { color: var(--accent); border-color: var(--accent); }
+    .note-content {
+      font-size: 0.8rem;
+      line-height: 1.5;
+      color: var(--text);
+      white-space: pre-wrap;
+    }
+    .note-highlight {
+      font-size: 0.72rem;
+      color: var(--text-muted);
+      font-style: italic;
+      border-left: 2px solid var(--yellow);
+      padding-left: 6px;
+      margin-top: 6px;
+    }
+    .note-meta {
+      font-size: 0.68rem;
+      color: var(--text-muted);
+      margin-top: 6px;
+    }
+    .note-actions {
+      position: absolute;
+      top: 8px; right: 8px;
+      display: flex; gap: 4px;
+      opacity: 0;
+      transition: opacity 0.2s;
+    }
+    .note-action-btn {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      color: var(--text-muted);
+      border-radius: 5px;
+      padding: 2px 6px;
+      font-size: 0.7rem;
+      cursor: pointer;
+      transition: all 0.15s;
+    }
+    .note-action-btn:hover { color: var(--text); border-color: var(--text-muted); }
+    .note-action-btn.del:hover { color: var(--red); border-color: var(--red); }
+    .note-color-dot {
+      width: 8px; height: 8px; border-radius: 50%;
+      display: inline-block; margin-right: 4px;
+      vertical-align: middle;
+    }
+    #notes-form {
+      padding: 12px;
+      border-top: 1px solid var(--border);
+      background: var(--surface);
+      flex-shrink: 0;
+    }
+    .notes-form-row { display: flex; gap: 6px; margin-bottom: 8px; }
+    .notes-form-row input[type=number] {
+      width: 64px;
+      background: var(--surface2);
+      border: 1px solid var(--border);
+      color: var(--text);
+      padding: 5px 8px; border-radius: 6px; font-size: 0.8rem;
+    }
+    .color-picker { display: flex; gap: 6px; align-items: center; }
+    .color-swatch {
+      width: 18px; height: 18px; border-radius: 50%;
+      cursor: pointer; border: 2px solid transparent;
+      transition: border-color 0.15s;
+    }
+    .color-swatch.selected { border-color: #fff; }
+    #note-textarea {
+      width: 100%;
+      background: var(--surface2);
+      border: 1px solid var(--border);
+      color: var(--text);
+      padding: 8px 10px;
+      border-radius: var(--radius);
+      font-size: 0.8rem;
+      resize: vertical;
+      min-height: 80px;
+      margin-bottom: 8px;
+    }
+    #note-textarea:focus { outline: none; border-color: var(--accent); }
+
+    /* ── Toast ───────────────────────────────────────────────────────────────── */
+    #toast {
+      position: fixed; bottom: 24px; right: 24px;
+      background: var(--surface2);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 10px 18px;
+      font-size: 0.85rem;
+      z-index: 9999;
+      transition: opacity 0.3s;
+      opacity: 0;
+      pointer-events: none;
+    }
+    #toast.show { opacity: 1; }
+
+    /* ── Scrollbar ───────────────────────────────────────────────────────────── */
+    ::-webkit-scrollbar { width: 5px; height: 5px; }
+    ::-webkit-scrollbar-track { background: transparent; }
+    ::-webkit-scrollbar-thumb { background: var(--border); border-radius: 4px; }
+    ::-webkit-scrollbar-thumb:hover { background: var(--text-muted); }
+
+    /* ── Responsive ──────────────────────────────────────────────────────────── */
+    @media (max-width: 1024px) {
+      main { grid-template-columns: 1fr 340px; }
+      #notes-panel { display: none; }
+    }
+    @media (max-width: 700px) {
+      main { grid-template-columns: 1fr; }
+      #pdf-panel { display: none; }
+    }
+  </style>
+</head>
+<body>
+
+<!-- ── Header ─────────────────────────────────────────────────────────────── -->
+<header>
+  <div class="logo">
+    <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+      <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/>
+      <polyline points="14 2 14 8 20 8"/>
+      <line x1="16" y1="13" x2="8" y2="13"/>
+      <line x1="16" y1="17" x2="8" y2="17"/>
+      <polyline points="10 9 9 9 8 9"/>
+    </svg>
+    Talk2PDF
+  </div>
+
+  <select id="pdf-select" class="pdf-selector">
+    <option value="">— Select a PDF —</option>
+  </select>
+  <div id="pdf-status-dot" class="status-dot" title="No PDF selected"></div>
+
+  <label class="btn btn-primary" style="cursor:pointer">
+    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+    Upload PDF
+    <input type="file" id="file-input" accept=".pdf" />
+  </label>
+
+  <button class="btn btn-ghost" id="clear-chat-btn" style="display:none">Clear Chat</button>
+  <button class="btn btn-danger" id="delete-pdf-btn" style="display:none">Delete PDF</button>
+</header>
+
+<!-- ── Main ───────────────────────────────────────────────────────────────── -->
+<main>
+
+  <!-- PDF Viewer -->
+  <div id="pdf-panel">
+    <div id="pdf-toolbar" style="display:none">
+      <button class="btn btn-ghost" id="prev-page" style="padding:5px 10px">‹ Prev</button>
+      <input type="number" id="page-num" min="1" value="1" />
+      <span id="pdf-page-count">/ —</span>
+      <button class="btn btn-ghost" id="next-page" style="padding:5px 10px">Next ›</button>
+      <button class="btn btn-ghost" id="zoom-out" style="padding:5px 8px">−</button>
+      <button class="btn btn-ghost" id="zoom-in"  style="padding:5px 8px">+</button>
+      <span id="zoom-level" style="font-size:0.8rem; color:var(--text-muted)">100%</span>
+    </div>
+
+    <div id="pdf-canvas-wrap">
+      <div id="drop-zone" id="drop-zone">
+        <svg width="56" height="56" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5">
+          <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/>
+          <polyline points="14 2 14 8 20 8"/>
+          <line x1="12" y1="12" x2="12" y2="18"/>
+          <line x1="9" y1="15" x2="12" y2="12"/>
+          <line x1="15" y1="15" x2="12" y2="12"/>
+        </svg>
+        <h3>Drop your PDF here</h3>
+        <p>or click Upload PDF above</p>
+      </div>
+      <canvas id="pdf-canvas" style="display:none"></canvas>
+    </div>
+  </div>
+
+  <!-- Chat -->
+  <div id="chat-panel">
+    <div class="panel-header">
+      <span>💬 Ask Anything</span>
+      <span id="chat-model-badge" style="font-size:0.7rem; color:var(--text-muted); font-weight:400">GPT-4o · RAG</span>
+    </div>
+    <div id="chat-messages">
+      <div class="empty-chat" id="empty-chat">
+        <svg width="40" height="40" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5">
+          <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/>
+        </svg>
+        <p style="font-size:0.85rem">Upload or select a PDF to start chatting</p>
+        <div class="suggestion-chips" id="suggestion-chips" style="display:none">
+          <button class="suggestion-chip">📝 Summarize this document</button>
+          <button class="suggestion-chip">🔍 What are the key findings?</button>
+          <button class="suggestion-chip">📋 List all main topics covered</button>
+          <button class="suggestion-chip">❓ What questions does this answer?</button>
+        </div>
+      </div>
+    </div>
+    <div id="chat-input-row">
+      <textarea id="chat-input" placeholder="Ask a question about the PDF…" rows="1"></textarea>
+      <button class="btn btn-primary" id="chat-send">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><line x1="22" y1="2" x2="11" y2="13"/><polygon points="22 2 15 22 11 13 2 9 22 2"/></svg>
+      </button>
+    </div>
+  </div>
+
+  <!-- Notes -->
+  <div id="notes-panel">
+    <div class="panel-header">
+      <span>📌 Notes</span>
+      <span id="notes-count" style="font-size:0.75rem; color:var(--text-muted)">0 notes</span>
+    </div>
+    <div id="notes-list">
+      <div style="text-align:center; padding:32px 16px; color:var(--text-muted); font-size:0.8rem">
+        Select a PDF to see notes
+      </div>
+    </div>
+    <div id="notes-form">
+      <div class="notes-form-row">
+        <input type="number" id="note-page" placeholder="Page" min="1" title="Page number (optional)" />
+        <div class="color-picker">
+          <div class="color-swatch selected" style="background:#FBBF24" data-color="#FBBF24" title="Yellow"></div>
+          <div class="color-swatch" style="background:#34D399" data-color="#34D399" title="Green"></div>
+          <div class="color-swatch" style="background:#60A5FA" data-color="#60A5FA" title="Blue"></div>
+          <div class="color-swatch" style="background:#F87171" data-color="#F87171" title="Red"></div>
+          <div class="color-swatch" style="background:#C084FC" data-color="#C084FC" title="Purple"></div>
+        </div>
+      </div>
+      <textarea id="note-textarea" placeholder="Add a note…"></textarea>
+      <button class="btn btn-primary" id="add-note-btn" style="width:100%">Add Note</button>
+    </div>
+  </div>
+</main>
+
+<!-- Toast -->
+<div id="toast"></div>
+
+<script type="module">
+const API = '/api/v1';
+
+// ── State ─────────────────────────────────────────────────────────────────────
+let state = {
+  currentPdfId: null,
+  currentPdfStatus: null,
+  chatHistory: [],
+  noteColor: '#FBBF24',
+  pdfDoc: null,
+  currentPage: 1,
+  zoom: 1.3,
+  pollTimer: null,
+};
+
+// ── Utils ─────────────────────────────────────────────────────────────────────
+const $ = id => document.getElementById(id);
+function toast(msg, duration = 2800) {
+  const el = $('toast');
+  el.textContent = msg;
+  el.classList.add('show');
+  setTimeout(() => el.classList.remove('show'), duration);
+}
+function timeAgo(ts) {
+  const d = new Date(ts);
+  const now = Date.now();
+  const s = Math.floor((now - d) / 1000);
+  if (s < 60) return 'just now';
+  if (s < 3600) return `${Math.floor(s/60)}m ago`;
+  if (s < 86400) return `${Math.floor(s/3600)}h ago`;
+  return d.toLocaleDateString();
+}
+async function api(method, path, body) {
+  const opts = { method, headers: { 'Content-Type': 'application/json' } };
+  if (body) opts.body = JSON.stringify(body);
+  const r = await fetch(API + path, opts);
+  if (!r.ok) {
+    const err = await r.json().catch(() => ({ detail: r.statusText }));
+    throw new Error(err.detail || r.statusText);
+  }
+  if (r.status === 204) return null;
+  return r.json();
+}
+
+// ── PDF List ──────────────────────────────────────────────────────────────────
+async function loadPdfList() {
+  const pdfs = await api('GET', '/pdfs/');
+  const sel = $('pdf-select');
+  const cur = sel.value;
+  sel.innerHTML = '<option value="">— Select a PDF —</option>';
+  pdfs.forEach(p => {
+    const opt = document.createElement('option');
+    opt.value = p.id;
+    opt.textContent = `${p.original_name} (${p.page_count}p)`;
+    if (String(p.id) === String(cur)) opt.selected = true;
+    sel.appendChild(opt);
+  });
+}
+
+async function selectPdf(id) {
+  if (state.pollTimer) clearInterval(state.pollTimer);
+  state.currentPdfId = id;
+  state.chatHistory = [];
+
+  if (!id) {
+    updateStatusDot(null);
+    $('clear-chat-btn').style.display = 'none';
+    $('delete-pdf-btn').style.display = 'none';
+    $('suggestion-chips').style.display = 'none';
+    clearMessages();
+    showDropZone();
+    loadNotes();
+    return;
+  }
+
+  $('clear-chat-btn').style.display = '';
+  $('delete-pdf-btn').style.display = '';
+
+  const pdf = await api('GET', `/pdfs/${id}`);
+  state.currentPdfStatus = pdf.status;
+  updateStatusDot(pdf.status);
+
+  if (pdf.status === 'processing') {
+    toast('⏳ PDF is being processed — please wait…');
+    state.pollTimer = setInterval(async () => {
+      const p = await api('GET', `/pdfs/${id}`);
+      state.currentPdfStatus = p.status;
+      updateStatusDot(p.status);
+      if (p.status !== 'processing') {
+        clearInterval(state.pollTimer);
+        if (p.status === 'ready') toast('✅ PDF ready! Start chatting.');
+        loadChatHistory();
+      }
+    }, 2500);
+  }
+
+  await loadChatHistory();
+  await loadNotes();
+  await renderPdfViewer(id);
+}
+
+function updateStatusDot(status) {
+  const dot = $('pdf-status-dot');
+  dot.className = 'status-dot' + (status ? ' ' + status : '');
+  dot.title = status ? `Status: ${status}` : 'No PDF';
+}
+
+// ── File Upload ───────────────────────────────────────────────────────────────
+async function uploadFile(file) {
+  if (!file || !file.name.endsWith('.pdf')) { toast('❌ Please select a PDF file.'); return; }
+  const fd = new FormData();
+  fd.append('file', file);
+  toast('⬆️ Uploading…');
+  try {
+    const r = await fetch(`${API}/pdfs/upload`, { method: 'POST', body: fd });
+    if (!r.ok) throw new Error((await r.json()).detail);
+    const doc = await r.json();
+    toast(`📄 Uploaded! Processing ${doc.page_count} pages…`);
+    await loadPdfList();
+    $('pdf-select').value = doc.id;
+    await selectPdf(doc.id);
+  } catch (e) {
+    toast(`❌ Upload failed: ${e.message}`);
+  }
+}
+
+// ── PDF Viewer ────────────────────────────────────────────────────────────────
+async function renderPdfViewer(pdfId) {
+  // Fetch binary via fetch, then hand to PDF.js
+  const resp = await fetch(`${API}/pdfs/${pdfId}`).then(r=>r.json());
+  // We can't directly serve the file from backend without a route,
+  // so we read page count and show a placeholder canvas for page nav
+  // (Full binary streaming would need a /pdfs/{id}/file route)
+  showDropZone(false);
+  $('pdf-toolbar').style.display = 'flex';
+  $('pdf-page-count').textContent = `/ ${resp.page_count}`;
+  $('page-num').max = resp.page_count;
+  $('page-num').value = 1;
+  state.currentPage = 1;
+  drawPlaceholder(resp.original_name, resp.page_count);
+}
+
+function drawPlaceholder(name, pages) {
+  const canvas = $('pdf-canvas');
+  canvas.style.display = 'block';
+  const ctx = canvas.getContext('2d');
+  canvas.width = 680;
+  canvas.height = 880;
+  ctx.fillStyle = '#1e2130';
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+  ctx.fillStyle = '#3b4268';
+  ctx.fillRect(40, 40, canvas.width - 80, canvas.height - 80);
+  ctx.fillStyle = '#6366f1';
+  ctx.fillRect(60, 60, 4, canvas.height - 120);
+  ctx.fillStyle = '#e2e8f0';
+  ctx.font = 'bold 22px Inter, system-ui';
+  ctx.fillText(name.replace('.pdf',''), 80, 110);
+  ctx.fillStyle = '#94a3b8';
+  ctx.font = '14px Inter, system-ui';
+  ctx.fillText(`${pages} pages`, 80, 140);
+  ctx.fillStyle = '#2e3250';
+  for (let i = 0; i < 18; i++) {
+    const y = 180 + i * 38;
+    const w = 120 + Math.random() * 440;
+    ctx.fillRect(80, y, w, 10);
+    if (i % 3 === 0) { ctx.fillRect(80, y + 18, 200 + Math.random() * 200, 8); }
+  }
+  ctx.fillStyle = 'rgba(99,102,241,0.15)';
+  ctx.fillRect(80, 260, 520, 40);
+  ctx.fillStyle = '#818cf8';
+  ctx.font = '12px Inter, system-ui';
+  ctx.fillText('← RAG-indexed · Ask questions in the chat panel →', 90, 285);
+}
+
+// ── Chat ──────────────────────────────────────────────────────────────────────
+async function loadChatHistory() {
+  clearMessages();
+  if (!state.currentPdfId || state.currentPdfStatus !== 'ready') {
+    showSuggestions(!!state.currentPdfId && state.currentPdfStatus === 'ready');
+    return;
+  }
+  try {
+    const msgs = await api('GET', `/pdfs/${state.currentPdfId}/chat/history`);
+    state.chatHistory = msgs.map(m => ({ role: m.role, content: m.content }));
+    if (msgs.length === 0) {
+      showSuggestions(true);
+    } else {
+      $('empty-chat') && ($('empty-chat').style.display = 'none');
+      msgs.forEach(m => {
+        const sources = m.sources ? JSON.parse(m.sources) : [];
+        appendMessage(m.role, m.content, sources);
+      });
+    }
+  } catch { /* not ready yet */ }
+}
+
+function clearMessages() {
+  $('chat-messages').innerHTML = `
+    <div class="empty-chat" id="empty-chat">
+      <svg width="40" height="40" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5">
+        <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/>
+      </svg>
+      <p style="font-size:0.85rem">Upload or select a PDF to start chatting</p>
+      <div class="suggestion-chips" id="suggestion-chips" style="display:none">
+        <button class="suggestion-chip">📝 Summarize this document</button>
+        <button class="suggestion-chip">🔍 What are the key findings?</button>
+        <button class="suggestion-chip">📋 List all main topics covered</button>
+        <button class="suggestion-chip">❓ What questions does this answer?</button>
+      </div>
+    </div>`;
+  bindSuggestions();
+}
+
+function showSuggestions(show) {
+  const chips = $('suggestion-chips');
+  if (chips) chips.style.display = show ? 'flex' : 'none';
+  if (show) {
+    const em = $('empty-chat');
+    if (em) em.querySelector('p').textContent = 'Ask anything about this document';
+  }
+}
+
+function bindSuggestions() {
+  document.querySelectorAll('.suggestion-chip').forEach(btn => {
+    btn.addEventListener('click', () => {
+      $('chat-input').value = btn.textContent.replace(/^[^\w]+/, '');
+      sendMessage();
+    });
+  });
+}
+
+function appendMessage(role, content, sources = []) {
+  const em = $('empty-chat');
+  if (em) em.style.display = 'none';
+
+  const wrap = document.createElement('div');
+  wrap.className = `msg ${role}`;
+
+  const bubble = document.createElement('div');
+  bubble.className = 'msg-bubble';
+  bubble.textContent = content;
+  wrap.appendChild(bubble);
+
+  if (sources.length > 0 && role === 'assistant') {
+    const sc = document.createElement('div');
+    sc.className = 'msg-sources';
+    [...new Set(sources.map(s => s.page))].forEach(pg => {
+      const chip = document.createElement('span');
+      chip.className = 'source-chip';
+      chip.textContent = `p. ${pg}`;
+      chip.title = sources.find(s => s.page === pg)?.text?.slice(0, 200) || '';
+      chip.onclick = () => {
+        $('page-num').value = pg;
+        state.currentPage = pg;
+        toast(`Navigated to page ${pg}`);
+      };
+      sc.appendChild(chip);
+    });
+    wrap.appendChild(sc);
+  }
+
+  $('chat-messages').appendChild(wrap);
+  $('chat-messages').scrollTop = $('chat-messages').scrollHeight;
+}
+
+function showTyping() {
+  const div = document.createElement('div');
+  div.className = 'msg assistant';
+  div.id = 'typing-msg';
+  div.innerHTML = `<div class="typing-indicator"><span></span><span></span><span></span></div>`;
+  $('chat-messages').appendChild(div);
+  $('chat-messages').scrollTop = $('chat-messages').scrollHeight;
+}
+
+function removeTyping() {
+  const t = $('typing-msg');
+  if (t) t.remove();
+}
+
+async function sendMessage() {
+  const input = $('chat-input');
+  const question = input.value.trim();
+  if (!question) return;
+  if (!state.currentPdfId) { toast('❌ Select a PDF first.'); return; }
+  if (state.currentPdfStatus !== 'ready') { toast('⏳ PDF is still processing.'); return; }
+
+  input.value = '';
+  input.style.height = '';
+  appendMessage('user', question);
+  showTyping();
+
+  try {
+    const result = await api('POST', `/pdfs/${state.currentPdfId}/chat/`, {
+      question,
+      history: state.chatHistory.slice(-10),
+    });
+    removeTyping();
+    appendMessage('assistant', result.answer, result.sources);
+    state.chatHistory.push({ role: 'user', content: question });
+    state.chatHistory.push({ role: 'assistant', content: result.answer });
+  } catch (e) {
+    removeTyping();
+    appendMessage('assistant', `❌ Error: ${e.message}`);
+  }
+}
+
+// ── Notes ─────────────────────────────────────────────────────────────────────
+async function loadNotes() {
+  const list = $('notes-list');
+  if (!state.currentPdfId) {
+    list.innerHTML = `<div style="text-align:center;padding:32px 16px;color:var(--text-muted);font-size:0.8rem">Select a PDF to see notes</div>`;
+    $('notes-count').textContent = '0 notes';
+    return;
+  }
+  const notes = await api('GET', `/notes/pdf/${state.currentPdfId}`);
+  $('notes-count').textContent = `${notes.length} note${notes.length !== 1 ? 's' : ''}`;
+  if (notes.length === 0) {
+    list.innerHTML = `<div style="text-align:center;padding:32px 16px;color:var(--text-muted);font-size:0.8rem">No notes yet — add one below</div>`;
+    return;
+  }
+  list.innerHTML = '';
+  notes.forEach(n => {
+    const card = document.createElement('div');
+    card.className = 'note-card';
+    card.innerHTML = `
+      <div class="note-actions">
+        <button class="note-action-btn del" data-id="${n.id}">✕</button>
+      </div>
+      ${n.page_number ? `<span class="note-page-badge" data-page="${n.page_number}"><span class="note-color-dot" style="background:${n.color}"></span>p. ${n.page_number}</span>` : `<span class="note-page-badge"><span class="note-color-dot" style="background:${n.color}"></span>Global</span>`}
+      <div class="note-content">${n.content}</div>
+      ${n.highlight_text ? `<div class="note-highlight">"${n.highlight_text}"</div>` : ''}
+      <div class="note-meta">${timeAgo(n.created_at)}</div>
+    `;
+    card.querySelector('.del').onclick = () => deleteNote(n.id);
+    const badge = card.querySelector('.note-page-badge[data-page]');
+    if (badge) badge.onclick = () => {
+      $('page-num').value = n.page_number;
+      state.currentPage = n.page_number;
+      toast(`Navigated to page ${n.page_number}`);
+    };
+    list.appendChild(card);
+  });
+}
+
+async function addNote() {
+  if (!state.currentPdfId) { toast('❌ Select a PDF first.'); return; }
+  const content = $('note-textarea').value.trim();
+  if (!content) { toast('❌ Note content is required.'); return; }
+  const page = $('note-page').value ? parseInt($('note-page').value) : null;
+  await api('POST', '/notes/', {
+    pdf_id: state.currentPdfId,
+    content,
+    page_number: page,
+    color: state.noteColor,
+  });
+  $('note-textarea').value = '';
+  $('note-page').value = '';
+  toast('📌 Note added!');
+  loadNotes();
+}
+
+async function deleteNote(id) {
+  await api('DELETE', `/notes/${id}`);
+  toast('🗑️ Note deleted');
+  loadNotes();
+}
+
+// ── Page Nav ──────────────────────────────────────────────────────────────────
+function showDropZone(show = true) {
+  $('drop-zone').style.display = show ? 'flex' : 'none';
+  $('pdf-canvas').style.display = show ? 'none' : 'block';
+  $('pdf-toolbar').style.display = show ? 'none' : 'flex';
+}
+
+// ── Event Wiring ──────────────────────────────────────────────────────────────
+$('pdf-select').addEventListener('change', e => selectPdf(e.target.value || null));
+$('file-input').addEventListener('change', e => uploadFile(e.target.files[0]));
+
+// Drag & drop
+const dz = document.getElementById('drop-zone');
+dz.addEventListener('dragover', e => { e.preventDefault(); dz.classList.add('dragover'); });
+dz.addEventListener('dragleave', () => dz.classList.remove('dragover'));
+dz.addEventListener('drop', e => {
+  e.preventDefault();
+  dz.classList.remove('dragover');
+  uploadFile(e.dataTransfer.files[0]);
+});
+dz.addEventListener('click', () => $('file-input').click());
+
+// Chat send
+$('chat-send').addEventListener('click', sendMessage);
+$('chat-input').addEventListener('keydown', e => {
+  if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); sendMessage(); }
+});
+$('chat-input').addEventListener('input', function() {
+  this.style.height = 'auto';
+  this.style.height = Math.min(this.scrollHeight, 120) + 'px';
+});
+
+$('clear-chat-btn').addEventListener('click', async () => {
+  if (!state.currentPdfId) return;
+  await api('DELETE', `/pdfs/${state.currentPdfId}/chat/history`);
+  state.chatHistory = [];
+  clearMessages();
+  showSuggestions(true);
+  toast('🗑️ Chat cleared');
+});
+
+$('delete-pdf-btn').addEventListener('click', async () => {
+  if (!state.currentPdfId) return;
+  if (!confirm('Delete this PDF and all its data?')) return;
+  await api('DELETE', `/pdfs/${state.currentPdfId}`);
+  toast('🗑️ PDF deleted');
+  state.currentPdfId = null;
+  await loadPdfList();
+  selectPdf(null);
+});
+
+// Notes
+$('add-note-btn').addEventListener('click', addNote);
+document.querySelectorAll('.color-swatch').forEach(sw => {
+  sw.addEventListener('click', () => {
+    document.querySelectorAll('.color-swatch').forEach(s => s.classList.remove('selected'));
+    sw.classList.add('selected');
+    state.noteColor = sw.dataset.color;
+  });
+});
+
+// PDF page nav
+$('prev-page').addEventListener('click', () => {
+  if (state.currentPage > 1) { state.currentPage--; $('page-num').value = state.currentPage; }
+});
+$('next-page').addEventListener('click', () => {
+  const max = parseInt($('pdf-page-count').textContent.replace('/ ','')) || 999;
+  if (state.currentPage < max) { state.currentPage++; $('page-num').value = state.currentPage; }
+});
+$('page-num').addEventListener('change', e => { state.currentPage = parseInt(e.target.value) || 1; });
+$('zoom-in').addEventListener('click', () => {
+  state.zoom = Math.min(state.zoom + 0.2, 3);
+  $('zoom-level').textContent = Math.round(state.zoom * 100) + '%';
+});
+$('zoom-out').addEventListener('click', () => {
+  state.zoom = Math.max(state.zoom - 0.2, 0.5);
+  $('zoom-level').textContent = Math.round(state.zoom * 100) + '%';
+});
+
+bindSuggestions();
+
+// ── Init ──────────────────────────────────────────────────────────────────────
+loadPdfList();
+</script>
+</body>
+</html>

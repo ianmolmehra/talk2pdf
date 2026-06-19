@@ -1,0 +1,12 @@
+services:
+  talk2pdf:
+    build: .
+    ports:
+      - "8000:8000"
+    volumes:
+      - ./uploads:/app/uploads
+      - ./chroma_db:/app/chroma_db
+      - ./talk2pdf.db:/app/talk2pdf.db
+    env_file:
+      - .env
+    restart: unless-stopped
